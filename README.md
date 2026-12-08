@@ -28,6 +28,10 @@
 | Fortify Source | `__memcpy_chk` 等 `*_chk` 符号引用 |
 | strip / 调试信息 | 节头中 `.symtab` / `.debug*` |
 | RWX 加载段 | `PT_LOAD` 段同时可写可执行 |
+| 16KB 页对齐 | 所有 `PT_LOAD` 的 `p_align` ≥ 16384；Android 15+ 16KB 页设备与 Google Play 2025-11 起的强制适配项 |
+| BTI / PAC | `PT_GNU_PROPERTY` / `PT_NOTE` 中的 GNU property（AArch64 `FEATURE_1_AND` 位） |
+| Sanitizer 残留 | `__asan_init` / `__hwasan_init` / `__tsan_init` / `__ubsan_*` 符号，发布包不应携带 |
+| CFI | `__cfi_check` / `__cfi_slowpath` 符号 |
 | 依赖库 / SONAME / RPATH | 动态段 `DT_NEEDED` / `DT_SONAME` / `DT_RPATH` / `DT_RUNPATH` |
 | 危险符号 | `system`、`popen`、`exec*`、`gets`、`strcpy`、`sprintf`、`mprotect` 等 |
 | 动态加载痕迹 | `dlopen`、`dlsym`、`android_dlopen_ext` |

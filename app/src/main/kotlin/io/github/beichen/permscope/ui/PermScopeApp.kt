@@ -522,6 +522,14 @@ private fun LibraryBlock(library: ElfSecurityReport) {
                     "Stripped ${library.stripped?.let { yesNo(it) } ?: "未知"}",
                 style = MaterialTheme.typography.bodySmall,
             )
+            Text(
+                "16KB 页 ${yesNo(library.supports16kPages)} · BTI ${yesNo(library.bti)} · " +
+                    "PAC ${yesNo(library.pac)} · CFI ${yesNo(library.cfi)}" +
+                    (library.sanitizer?.let { " · $it 插桩" } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (library.supports16kPages) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.error,
+            )
             if (library.neededLibraries.isNotEmpty()) {
                 Text(
                     "依赖：" + library.neededLibraries.joinToString(),

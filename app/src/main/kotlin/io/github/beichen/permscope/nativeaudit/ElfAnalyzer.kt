@@ -16,6 +16,8 @@ object ElfAnalyzer {
     private const val PT_DYNAMIC = 2
     private const val PT_GNU_STACK = 0x6474e551L
     private const val PT_GNU_RELRO = 0x6474e552L
+    private const val PT_NOTE = 4L
+    private const val PT_GNU_PROPERTY = 0x6474e553L
 
     private const val PF_X = 1
     private const val PF_W = 2
@@ -52,6 +54,13 @@ object ElfAnalyzer {
         "mprotect", "ptrace",
     )
     private val DYNAMIC_LOADING_SYMBOLS = setOf("dlopen", "dlsym", "dlvsym", "android_dlopen_ext")
+    private val SANITIZER_SYMBOLS = mapOf(
+        "__asan_init" to "ASan",
+        "__hwasan_init" to "HWASan",
+        "__tsan_init" to "TSan",
+        "__ubsan_handle_add_overflow" to "UBSan",
+    )
+    private val CFI_SYMBOLS = setOf("__cfi_check", "__cfi_slowpath")
 
     private data class ProgramHeader(
         val type: Long,
@@ -59,6 +68,7 @@ object ElfAnalyzer {
         val offset: Long,
         val vaddr: Long,
         val fileSize: Long,
+        val align: Long,
     )
 
     private data class SectionHeader(val nameOffset: Int, val offset: Long, val size: Long)
@@ -79,6 +89,12 @@ object ElfAnalyzer {
                 stripped = null,
                 hasDebugInfo = false,
                 rweSegmentCount = 0,
+                maxLoadAlignment = 0L,
+                supports16kPages = false,
+                bti = false,
+                pac = false,
+                cfi = false,
+                sanitizer = null,
                 soname = null,
                 neededLibraries = emptyList(),
                 rpathEntries = emptyList(),
@@ -135,6 +151,7 @@ object ElfAnalyzer {
                     offset = addr(base + 8),
                     vaddr = addr(base + 16),
                     fileSize = addr(base + 32),
+                    align = addr(base + 48),
                 )
             } else {
                 ProgramHeader(
@@ -143,6 +160,7 @@ object ElfAnalyzer {
                     offset = u32(base + 4),
                     vaddr = u32(base + 8),
                     fileSize = u32(base + 16),
+                    align = u32(base + 28),
                 )
             }
         }
@@ -225,8 +243,16 @@ object ElfAnalyzer {
             hasDebugInfo = sectionNames.any { it.startsWith(".debug") }
         }
 
+        // ---- 16KB 页对齐与 GNU property（BTI / PAC） ----
+        val maxLoadAlignment = loadSegments.maxOfOrNull { it.align } ?: 0L
+        val supports16kPages = loadSegments.isNotEmpty() && loadSegments.all { it.align >= 16384 }
+        val gnuFeatures = runCatching {
+            parseGnuProperties(programHeaders, buffer, is64)
+        }.getOrDefault(emptySet())
+
         // ---- 符号扫描 ----
-        val allSymbols = STACK_CANARY_SYMBOLS + FORTIFY_SYMBOLS + RISKY_SYMBOLS + DYNAMIC_LOADING_SYMBOLS
+        val allSymbols = STACK_CANARY_SYMBOLS + FORTIFY_SYMBOLS + RISKY_SYMBOLS +
+            DYNAMIC_LOADING_SYMBOLS + SANITIZER_SYMBOLS.keys + CFI_SYMBOLS
         val foundSymbols = SymbolScanner.scan(bytes, allSymbols)
 
         // ---- 防护特性判定 ----
@@ -257,7 +283,12 @@ object ElfAnalyzer {
             findings += "引用命令执行函数 system/popen"
         }
         if (rpathEntries.isNotEmpty()) findings += "残留 RPATH/RUNPATH：${rpathEntries.joinToString()}"
-        if (hasDebugInfo) findings += "包含调试信息，发布构建应裁剪"
+        if (hasDebugInfo) findings += "包含调试信息，发布构建应裁剪"        if (!supports16kPages) {
+            findings += "加载段未按 16KB 对齐（最大对齐 $maxLoadAlignment 字节），" +
+                "16KB 页设备上无法加载，Google Play 2025-11 起强制适配"
+        }
+        val sanitizer = SANITIZER_SYMBOLS.entries.firstOrNull { it.key in foundSymbols }?.value
+        if (sanitizer != null) findings += "包含 $sanitizer 插桩，属调试构建特征，不应进入发布包"
 
         return ElfSecurityReport(
             libraryName = libraryName,
@@ -277,6 +308,12 @@ object ElfAnalyzer {
             stripped = stripped,
             hasDebugInfo = hasDebugInfo,
             rweSegmentCount = rweSegmentCount,
+            maxLoadAlignment = maxLoadAlignment,
+            supports16kPages = supports16kPages,
+            bti = "BTI" in gnuFeatures,
+            pac = "PAC" in gnuFeatures,
+            cfi = foundSymbols.any { it in CFI_SYMBOLS },
+            sanitizer = sanitizer,
             soname = soname,
             neededLibraries = neededLibraries,
             rpathEntries = rpathEntries,
@@ -284,6 +321,55 @@ object ElfAnalyzer {
             dynamicLoadingSymbols = foundSymbols.filter { it in DYNAMIC_LOADING_SYMBOLS }.sorted(),
             findings = findings,
         )
+    }
+
+    /**
+     * 解析 PT_NOTE / PT_GNU_PROPERTY 段中的 GNU property note，
+     * 提取 AArch64 GNU_PROPERTY_AARCH64_FEATURE_1_AND 的 BTI / PAC 位。
+     * note 头按 4 字节对齐，property 项按 ELF 类别 8/4 字节对齐。
+     */
+    private fun parseGnuProperties(
+        programHeaders: List<ProgramHeader>,
+        buffer: ByteBuffer,
+        is64: Boolean,
+    ): Set<String> {
+        val features = mutableSetOf<String>()
+        val noteSegments = programHeaders.filter { it.type == PT_GNU_PROPERTY || it.type == PT_NOTE }
+        for (segment in noteSegments) {
+            var offset = segment.offset
+            val segmentEnd = (segment.offset + segment.fileSize).coerceAtMost(buffer.capacity().toLong())
+            while (offset > 0 && offset + 12 <= segmentEnd) {
+                val namesz = buffer.getInt(offset.toInt())
+                val descsz = buffer.getInt(offset.toInt() + 4)
+                val noteType = buffer.getInt(offset.toInt() + 8)
+                if (namesz < 0 || descsz < 0) break
+                val nameStart = offset.toInt() + 12
+                val isGnu = namesz >= 3 && nameStart + 3 <= buffer.capacity() &&
+                    buffer.get(nameStart) == 'G'.code.toByte() &&
+                    buffer.get(nameStart + 1) == 'N'.code.toByte() &&
+                    buffer.get(nameStart + 2) == 'U'.code.toByte()
+                val descStart = (nameStart + namesz + 3) and -4
+                val descEnd = descStart + descsz
+                if (isGnu && noteType == 5) {
+                    val align = if (is64) 8 else 4
+                    var p = descStart
+                    while (p + 8 <= descEnd && p + 8 <= buffer.capacity()) {
+                        val prType = buffer.getInt(p).toLong() and 0xffffffffL
+                        val prSize = buffer.getInt(p + 4)
+                        if (prType == 0xc0000000L && prSize >= 4 && p + 12 <= buffer.capacity()) {
+                            val bits = buffer.getInt(p + 8)
+                            if (bits and 0x1 != 0) features += "BTI"
+                            if (bits and 0x2 != 0) features += "PAC"
+                        }
+                        if (prSize < 0) break
+                        p += 8 + ((prSize + align - 1) / align) * align
+                    }
+                }
+                if (descsz == 0 && namesz == 0) break
+                offset = ((descEnd + 3) and -4).toLong()
+            }
+        }
+        return features
     }
 
     private fun architectureName(machine: Int): String = when (machine) {

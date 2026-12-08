@@ -104,6 +104,12 @@ object ReportExporter {
                         .put("stripped", lib.stripped?.let { JSONObject.wrap(it) } ?: JSONObject.NULL)
                         .put("hasDebugInfo", lib.hasDebugInfo)
                         .put("rweSegmentCount", lib.rweSegmentCount)
+                        .put("maxLoadAlignment", lib.maxLoadAlignment)
+                        .put("supports16kPages", lib.supports16kPages)
+                        .put("bti", lib.bti)
+                        .put("pac", lib.pac)
+                        .put("cfi", lib.cfi)
+                        .put("sanitizer", lib.sanitizer ?: JSONObject.NULL)
                         .put("soname", lib.soname ?: JSONObject.NULL)
                         .put("neededLibraries", JSONArray(lib.neededLibraries))
                         .put("rpathEntries", JSONArray(lib.rpathEntries))
@@ -153,8 +159,8 @@ object ReportExporter {
             appendLine()
             appendLine("## Native 库安全矩阵")
             appendLine()
-            appendLine("| 应用 | 库 | 架构 | PIE | RELRO | NX | Canary | Fortify | RWX 段 | 危险符号 |")
-            appendLine("| --- | --- | --- | --- | --- | --- | --- | --- | ---: | --- |")
+            appendLine("| 应用 | 库 | 架构 | PIE | RELRO | NX | Canary | Fortify | RWX 段 | 16KB/BTI/PAC | 危险符号 |")
+            appendLine("| --- | --- | --- | --- | --- | --- | --- | --- | ---: | --- | --- |")
             nativeAudits.values.forEach { audit ->
                 audit.libraries.forEach { lib ->
                     appendLine(
@@ -163,6 +169,9 @@ object ReportExporter {
                             "${if (lib.stackCanary) "是" else "否"} | " +
                             "${if (lib.fortifySource) "是" else "否"} | " +
                             "${lib.rweSegmentCount} | " +
+                            "${if (lib.supports16kPages) "是" else "否"}/" +
+                            "${if (lib.bti) "是" else "否"}/" +
+                            "${if (lib.pac) "是" else "否"} | " +
                             "${lib.riskySymbols.joinToString(" ").ifEmpty { "—" }} |",
                     )
                 }

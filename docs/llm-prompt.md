@@ -42,3 +42,7 @@ PermScope 导出的 JSON 是为大模型批量分析设计的结构化输入。
 | `fortifySource = false` | 编译 `-D_FORTIFY_SOURCE=2`（需优化级别 `-O1` 及以上） |
 | `stripped = false` / `hasDebugInfo = true` | 发布构建 `strip` 或分离 debug symbol |
 | `rweSegmentCount > 0` | 排查自定义 section flags / 内联汇编，消除同时可写可执行的段 |
+| `supports16kPages = false` | NDK r28+ 默认按 16KB 链接；旧 NDK 链接 `-Wl,-z,max-page-size=16384`，并重新用 `zipalign -P 16384` 对齐 APK |
+| `bti = false`（AArch64） | 编译 `-mbranch-protection=bti`，需 ARMv8.5+ 目标 |
+| `pac = false`（AArch64） | 编译 `-mbranch-protection=pac-ret`（或 `standard` 同时开启 BTI+PAC） |
+| `sanitizer` 非空 | 发布构建移除 `-fsanitize=address/hwaddress` 等插桩 flag，Sanitizer 构建仅用于测试 |

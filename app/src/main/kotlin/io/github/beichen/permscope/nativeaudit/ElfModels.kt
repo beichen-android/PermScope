@@ -22,6 +22,18 @@ data class ElfSecurityReport(
     val stripped: Boolean?,
     val hasDebugInfo: Boolean,
     val rweSegmentCount: Int,
+    /** 所有 PT_LOAD 段中的最大页对齐（字节）。 */
+    val maxLoadAlignment: Long,
+    /** 全部加载段按 16KB 及以上对齐，满足 Android 15+ 16KB 页设备要求。 */
+    val supports16kPages: Boolean,
+    /** ARM BTI 分支目标识别，来自 GNU property note。 */
+    val bti: Boolean,
+    /** ARM PAC 指针认证，来自 GNU property note。 */
+    val pac: Boolean,
+    /** LLVM CFI 控制流完整性符号。 */
+    val cfi: Boolean,
+    /** 检测到的 sanitizer 插桩（ASan/HWASan/TSan/UBSan），无则 null。 */
+    val sanitizer: String?,
     val soname: String?,
     val neededLibraries: List<String>,
     val rpathEntries: List<String>,
