@@ -19,3 +19,6 @@ local.properties
 # 审计报告含设备应用清单，属隐私数据，默认不入库
 permscope-*.json
 permscope-*.md
+
+# Acode 编辑器缓存
+.acside/
