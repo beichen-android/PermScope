@@ -283,7 +283,8 @@ object ElfAnalyzer {
             findings += "引用命令执行函数 system/popen"
         }
         if (rpathEntries.isNotEmpty()) findings += "残留 RPATH/RUNPATH：${rpathEntries.joinToString()}"
-        if (hasDebugInfo) findings += "包含调试信息，发布构建应裁剪"        if (!supports16kPages) {
+        if (hasDebugInfo) findings += "包含调试信息，发布构建应裁剪"
+        if (!supports16kPages) {
             findings += "加载段未按 16KB 对齐（最大对齐 $maxLoadAlignment 字节），" +
                 "16KB 页设备上无法加载，Google Play 2025-11 起强制适配"
         }
